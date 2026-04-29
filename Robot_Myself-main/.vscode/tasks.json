@@ -1,0 +1,80 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Build Debug",
+			"type": "shell",
+			"command": "cmake",
+			"args": [
+				"--build",
+				"--preset",
+				"Debug"
+			],
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": []
+		},
+		{
+			"label": "Download (OpenOCD)",
+			"type": "shell",
+			"command": "openocd -f interface/stlink.cfg -f target/stm32f4x.cfg -c 'transport select swd' -c 'adapter speed 1800' -c init -c 'reset halt' -c 'program {./build/Debug/Robot_Myself.elf} verify reset exit'; if ($LASTEXITCODE) { Read-Host 'Flash FAILED, press Enter'; exit 1 }",
+			"options": {
+				"cwd": "${workspaceFolder}",
+				"shell": {
+					"executable": "powershell.exe",
+					"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"]
+				}
+			},
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Download (STM32CubeProgrammer)",
+			"type": "shell",
+			"command": "STM32_Programmer_CLI",
+			"args": [
+				"-c",
+				"port=SWD",
+				"freq=100",
+				"mode=UR",
+				"reset=HWrst",
+				"-w",
+				"${workspaceFolder}/build/Debug/Robot_Myself.elf",
+				"-v",
+				"-rst"
+			],
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "1. Build + Download",
+			"type": "shell",
+			"command": "cmake --build --preset Debug; if ($LASTEXITCODE -eq 0) { openocd -f interface/stlink.cfg -f target/stm32f4x.cfg -c 'transport select swd' -c 'adapter speed 1800' -c init -c 'reset halt' -c 'program {./build/Debug/Robot_Myself.elf} verify reset exit'; if ($LASTEXITCODE) { Read-Host 'Flash FAILED, press Enter'; exit 1 } } else { Read-Host 'Build FAILED, press Enter'; exit 1 }",
+			"options": {
+				"cwd": "${workspaceFolder}",
+				"shell": {
+					"executable": "powershell.exe",
+					"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"]
+				}
+			},
+			"problemMatcher": [],
+			"group": {
+				"kind": "build",
+				"isDefault": true
+			}
+		},
+		{
+			"label": "2. Build + Download + Debug",
+			"dependsOn": [
+				"Build Debug"
+			],
+			"dependsOrder": "sequence",
+			"problemMatcher": []
+		}
+	]
+}
+

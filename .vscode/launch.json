@@ -1,0 +1,23 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "cortex-debug",
+      "request": "launch",
+      "name": "2. Build + Download + Debug",
+      "cwd": "${workspaceFolder}",
+      "executable": "${workspaceFolder}/build/Debug/Robot_Myself.elf",
+      "servertype": "openocd",
+      "device": "STM32F407VG",
+      "configFiles": [
+        "interface/stlink.cfg",
+        "target/stm32f4x.cfg"
+      ],
+      "gdbPath": "C:\\Program Files\\Arm\\GNU Toolchain mingw-w64-x86_64-arm-none-eabi\\bin\\arm-none-eabi-gdb.exe",
+      "preLaunchTask": "Build Debug",
+      "runToEntryPoint": "main",
+      "showDevDebugOutput": "parsed",
+      "svdFile": "${workspaceFolder}/.vscode/STM32F407.svd"
+    }
+  ]
+}
