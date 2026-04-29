@@ -16,9 +16,9 @@
 #define CORE_TWO_PI                     (6.28318530717958647692f)
 #define CORE_DT_S                       (0.001f)
 #define CORE_BALANCE_TARGET_PITCH_RAD    (0.0f)
-#define CORE_BALANCE_KP_DEFAULT         (50.0f)
+#define CORE_BALANCE_KP_DEFAULT         (350.0f)
 #define CORE_BALANCE_KI_DEFAULT         (0.0f)
-#define CORE_BALANCE_KD_DEFAULT         (8.0f)
+#define CORE_BALANCE_KD_DEFAULT         (800.0f)
 #define CORE_BALANCE_MAX_RPS             (8.0f)
 #define CORE_BALANCE_INTEGRAL_LIMIT      (3.0f)
 /* 超过此角度视为已跌倒无法恢复，停止输出 */
