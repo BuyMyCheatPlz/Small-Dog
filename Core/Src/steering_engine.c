@@ -15,8 +15,8 @@ static const uint32_t k_servo_channels[STEERING_SERVO_COUNT] = {
 	TIM_CHANNEL_4,
 };
 
-static uint8_t g_servo_percent[STEERING_SERVO_COUNT] = {50U, 50U, 50U, 50U};
-static uint8_t g_steering_percent = 50U;
+static uint8_t g_servo_percent[STEERING_SERVO_COUNT] = {40U, 40U, 40U, 40U};
+static uint8_t g_steering_percent = 40U;
 static bool g_steering_inited = false;
 
 static uint32_t SteeringPercentToPulse(uint8_t percent)

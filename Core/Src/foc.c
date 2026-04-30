@@ -24,6 +24,16 @@ static void FOC_SetTorque(FOC_t *foc, float Uq, float angle_el)
     }
 
     Uq = _constrain(Uq, -(foc->voltage_power_supply) / 2.0f, (foc->voltage_power_supply) / 2.0f);
+
+    /* 1V 偏置死区：Uq 非零时叠加 1V 方向偏置，正转从 1V 起，反转从 -1V 起 */
+    if (foc->deadband_enable) {
+        if (Uq > 0.0f) {
+            Uq += 1.2f;
+        } else if (Uq < 0.0f) {
+            Uq -= 1.2f;
+        }
+    }
+
     angle_el = FOC_NormalizeAngle(angle_el);
 
     foc->Ualpha = -Uq * sinf(angle_el);
@@ -51,6 +61,7 @@ void FOC_Init(FOC_t *foc,
     foc->pole_pairs = 7;
     foc->zero_electric_angle = 0.0f;
     foc->encoder_dir = 1;
+    foc->deadband_enable = 0;
 
     foc->A_htim = A_htim;
     foc->A_channel = A_channel;

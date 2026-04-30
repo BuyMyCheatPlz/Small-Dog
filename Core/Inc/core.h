@@ -19,6 +19,14 @@ float Core_GetPitchOffsetRad(void);
 void Core_SetBalancePid(float kp, float ki, float kd);
 void Core_GetBalancePid(float *kp, float *ki, float *kd);
 void Core_ResetBalanceIntegrator(void);
+
+/* 速度环接口 */
+void Core_SetSpeedTarget(float rps);
+float Core_GetSpeedTarget(void);
+void Core_SetSpeedPid(float kp, float ki, float kd);
+void Core_GetSpeedPid(float *kp, float *ki, float *kd);
+void Core_ResetSpeedIntegrator(void);
+
 bool Core_IsImuReady(void);
 bool Core_IsImuSampleValid(void);
 uint32_t Core_GetImuOkCount(void);

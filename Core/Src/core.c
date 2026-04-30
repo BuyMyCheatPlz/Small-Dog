@@ -4,6 +4,7 @@
 #include "as5600.h"
 #include "i2c.h"
 #include "tim.h"
+#include "usart.h"
 #include "inv_mpu.h"
 #include "inv_mpu_dmp_motion_driver.h"
 
@@ -11,22 +12,35 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #define CORE_PI                         (3.14159265358979323846f)
 #define CORE_TWO_PI                     (6.28318530717958647692f)
 #define CORE_DT_S                       (0.001f)
-#define CORE_BALANCE_TARGET_PITCH_RAD    (0.0f)
-#define CORE_BALANCE_KP_DEFAULT         (350.0f)
+#define CORE_BALANCE_TARGET_PITCH_RAD    (-0.04537f)  /* -2.50 deg, measured at balance point */
+#define CORE_BALANCE_KP_DEFAULT         (35.0f)
 #define CORE_BALANCE_KI_DEFAULT         (0.0f)
-#define CORE_BALANCE_KD_DEFAULT         (800.0f)
-#define CORE_BALANCE_MAX_RPS             (8.0f)
+#define CORE_BALANCE_KD_DEFAULT         (3000.0f)
+#define CORE_BALANCE_MAX_RPS             (12.0f)
 #define CORE_BALANCE_INTEGRAL_LIMIT      (3.0f)
 /* 超过此角度视为已跌倒无法恢复，停止输出 */
 #define CORE_BALANCE_FALL_ANGLE_RAD      (0.7f)
 #define CORE_DMP_FIFO_RATE_HZ           (100U)
 #define CORE_DMP_FEATURES               (DMP_FEATURE_6X_LP_QUAT | DMP_FEATURE_GYRO_CAL)
+/* 陀螺仪采样率：1kHz（与 1ms 控制周期对齐），DLPF 42Hz 滤除电机振动 */
+#define CORE_MPU_SAMPLE_RATE_HZ         (1000U)
+#define CORE_MPU_DLPF_HZ                (42U)
 #define CORE_BOOT_PITCH_ZERO_SAMPLES    (80U)
 #define CORE_BOOT_PITCH_ZERO_TIMEOUT_MS (1500U)
+
+/* 速度环参数 */
+#define CORE_SPEED_KP_DEFAULT           (0.0000001f)
+#define CORE_SPEED_KI_DEFAULT           (0.0f)
+#define CORE_SPEED_KD_DEFAULT           (0.0f)
+/* 速度环积分限幅（单位：rad，即俯仰角偏置限制） */
+#define CORE_SPEED_INTEGRAL_LIMIT       (0.1f)
+/* 速度环对平衡目标角度的最大修正量（rad） */
+#define CORE_SPEED_MAX_PITCH_BIAS_RAD   (0.15f)
 
 static float g_pitch_rad = 0.0f;
 static float g_pitch_deg = 0.0f;
@@ -36,6 +50,15 @@ static float g_pitch_prev_error = 0.0f;
 static float g_balance_kp = CORE_BALANCE_KP_DEFAULT;
 static float g_balance_ki = CORE_BALANCE_KI_DEFAULT;
 static float g_balance_kd = CORE_BALANCE_KD_DEFAULT;
+
+/* 速度环状态 */
+static float g_speed_target_rps = 0.0f;
+static float g_speed_integral = 0.0f;
+static float g_speed_prev_error = 0.0f;
+static float g_speed_kp = CORE_SPEED_KP_DEFAULT;
+static float g_speed_ki = CORE_SPEED_KI_DEFAULT;
+static float g_speed_kd = CORE_SPEED_KD_DEFAULT;
+
 static bool g_core_inited = false;
 static bool g_mpu_ready = false;
 static bool g_imu_sample_valid = false;
@@ -158,6 +181,8 @@ static bool Core_AutoZeroPitchAtBoot(void)
   g_pitch_offset_rad = pitch_sum / (float)ok_samples;
   g_pitch_integral = 0.0f;
   g_pitch_prev_error = 0.0f;
+  g_speed_integral = 0.0f;
+  g_speed_prev_error = 0.0f;
   g_pitch_rad = 0.0f;
   g_pitch_deg = 0.0f;
 
@@ -293,6 +318,29 @@ static void Core_InitMpu(void)
     return;
   }
 
+  g_imu_init_stage = 34U;
+  ret = mpu_set_sample_rate(CORE_MPU_SAMPLE_RATE_HZ);
+  if (ret != 0)
+  {
+    g_imu_init_stage = 24U;
+    g_imu_init_last_ret = (int32_t)ret;
+    printf("[CORE] MPU sample rate set failed ret=%d\r\n", ret);
+    g_mpu_ready = false;
+    return;
+  }
+
+  g_imu_init_stage = 35U;
+  ret = mpu_set_lpf(CORE_MPU_DLPF_HZ);
+  if (ret != 0)
+  {
+    g_imu_init_stage = 25U;
+    g_imu_init_last_ret = (int32_t)ret;
+    printf("[CORE] MPU DLPF set failed ret=%d\r\n", ret);
+    g_mpu_ready = false;
+    return;
+  }
+  printf("[CORE] MPU sample_rate=%uHz DLPF=%uHz\r\n", CORE_MPU_SAMPLE_RATE_HZ, CORE_MPU_DLPF_HZ);
+
   g_imu_init_stage = 31U;
   ret = dmp_load_motion_driver_firmware();
   if (ret != 0)
@@ -378,6 +426,8 @@ void Core_ControlInit(void)
            &htim4, TIM_CHANNEL_3,
            &g_encoder2);
 
+  g_foc1.deadband_enable = 1; /* M1 启用 1V 偏置死区补偿，M2 不启用 */
+
   FOC_StartPwm(&g_foc1);
   FOC_StartPwm(&g_foc2);
 
@@ -397,6 +447,12 @@ void Core_ControlInit(void)
   g_balance_kp = CORE_BALANCE_KP_DEFAULT;
   g_balance_ki = CORE_BALANCE_KI_DEFAULT;
   g_balance_kd = CORE_BALANCE_KD_DEFAULT;
+  g_speed_target_rps = 0.0f;
+  g_speed_integral = 0.0f;
+  g_speed_prev_error = 0.0f;
+  g_speed_kp = CORE_SPEED_KP_DEFAULT;
+  g_speed_ki = CORE_SPEED_KI_DEFAULT;
+  g_speed_kd = CORE_SPEED_KD_DEFAULT;
   g_imu_sample_valid = false;
   g_imu_ok_count = 0U;
   g_imu_fail_count = 0U;
@@ -477,6 +533,11 @@ void Core_BalanceStep1ms(void)
   float pitch_error;
   float pitch_rate;
   float wheel_cmd_rps;
+  float measured_fwd_rps;
+  float speed_error;
+  float speed_deriv;
+  float speed_pitch_bias;
+  float balance_target;
 
   if (!g_core_inited)
   {
@@ -487,18 +548,42 @@ void Core_BalanceStep1ms(void)
   {
     g_pitch_integral = 0.0f;
     g_pitch_prev_error = 0.0f;
+    g_speed_integral = 0.0f;
+    g_speed_prev_error = 0.0f;
     Core_SetTargetSpeed(0.0f);
     Core_SetTargetSpeed2(0.0f);
     return;
   }
 
-  pitch_error = CORE_BALANCE_TARGET_PITCH_RAD - g_pitch_rad;
+  /* -------- 速度环（外环）：目标速度 -> 俯仰角偏置 -------- */
+  /* 正向速度 = M1 正转 + M2 反转（M2 物理安装反向，speed_lpf 为负） */
+  measured_fwd_rps = (g_foc1.speed_lpf.y_prev - g_foc2.speed_lpf.y_prev) / (2.0f * CORE_TWO_PI);
+
+  speed_error = g_speed_target_rps - measured_fwd_rps;
+
+  g_speed_integral += speed_error * CORE_DT_S;
+  g_speed_integral = Core_Clamp(g_speed_integral, -CORE_SPEED_INTEGRAL_LIMIT, CORE_SPEED_INTEGRAL_LIMIT);
+
+  speed_deriv = (speed_error - g_speed_prev_error) / CORE_DT_S;
+  g_speed_prev_error = speed_error;
+
+  /* 速度环输出为俯仰角偏置：正偏置 = 前倾目标（加速前进） */
+  speed_pitch_bias = (g_speed_kp * speed_error) +
+                     (g_speed_ki * g_speed_integral) +
+                     (g_speed_kd * speed_deriv);
+  speed_pitch_bias = Core_Clamp(speed_pitch_bias, -CORE_SPEED_MAX_PITCH_BIAS_RAD, CORE_SPEED_MAX_PITCH_BIAS_RAD);
+
+  /* -------- 平衡环（内环）：(目标角 + 速度偏置) - 实测角 -------- */
+  balance_target = CORE_BALANCE_TARGET_PITCH_RAD + speed_pitch_bias;
+  pitch_error = balance_target - g_pitch_rad;
 
   /* 跌倒保护：超过阈值说明已无法恢复，停止输出并清除积分 */
   if ((g_pitch_rad > CORE_BALANCE_FALL_ANGLE_RAD) || (g_pitch_rad < -CORE_BALANCE_FALL_ANGLE_RAD))
   {
     g_pitch_integral = 0.0f;
     g_pitch_prev_error = pitch_error;
+    g_speed_integral = 0.0f;
+    g_speed_prev_error = speed_error;
     Core_SetTargetSpeed(0.0f);
     Core_SetTargetSpeed2(0.0f);
     return;
@@ -526,6 +611,36 @@ void Core_BalanceStep1ms(void)
 
   Core_SetTargetSpeed(wheel_cmd_rps);
   Core_SetTargetSpeed2(wheel_cmd_rps);
+
+  /* VOFA+ JustFloat: 每 10ms 发一帧
+   * CH0: 机身角 (rad)
+   * CH1: 目标角 (rad)
+   * CH2: 电压目标 Uq (V)
+   * CH3: 角速度 (rad/s, M1 speed_lpf)
+   * CH4: M1 速度 (rps)
+   * CH5: M2 速度 (rps)
+   */
+  {
+    static uint32_t s_vofa_div = 0U;
+    s_vofa_div++;
+    if (s_vofa_div >= 10U)
+    {
+      s_vofa_div = 0U;
+
+      float frame[6];
+      static const uint8_t tail[4] = {0x00U, 0x00U, 0x80U, 0x7FU};
+
+      frame[0] = g_pitch_rad;
+      frame[1] = balance_target;
+      frame[2] = sqrtf(g_foc1.Ualpha * g_foc1.Ualpha + g_foc1.Ubeta * g_foc1.Ubeta);
+      frame[3] = g_foc1.speed_lpf.y_prev;
+      frame[4] = g_foc1.speed_lpf.y_prev / CORE_TWO_PI;
+      frame[5] = -g_foc2.speed_lpf.y_prev / CORE_TWO_PI;
+
+      HAL_UART_Transmit(&huart2, (uint8_t *)frame, sizeof(frame), 20U);
+      HAL_UART_Transmit(&huart2, (const uint8_t *)tail, sizeof(tail), 5U);
+    }
+  }
 }
 
 void Core_ControlStep1ms(void)
@@ -666,6 +781,49 @@ void Core_ResetBalanceIntegrator(void)
 {
   g_pitch_integral = 0.0f;
   g_pitch_prev_error = 0.0f;
+}
+
+/* -------- 速度环接口 -------- */
+
+void Core_SetSpeedTarget(float rps)
+{
+  g_speed_target_rps = rps;
+}
+
+float Core_GetSpeedTarget(void)
+{
+  return g_speed_target_rps;
+}
+
+void Core_SetSpeedPid(float kp, float ki, float kd)
+{
+  g_speed_kp = kp;
+  g_speed_ki = ki;
+  g_speed_kd = kd;
+  g_speed_integral = 0.0f;
+  g_speed_prev_error = 0.0f;
+}
+
+void Core_GetSpeedPid(float *kp, float *ki, float *kd)
+{
+  if (kp != NULL)
+  {
+    *kp = g_speed_kp;
+  }
+  if (ki != NULL)
+  {
+    *ki = g_speed_ki;
+  }
+  if (kd != NULL)
+  {
+    *kd = g_speed_kd;
+  }
+}
+
+void Core_ResetSpeedIntegrator(void)
+{
+  g_speed_integral = 0.0f;
+  g_speed_prev_error = 0.0f;
 }
 
 bool Core_IsImuReady(void)

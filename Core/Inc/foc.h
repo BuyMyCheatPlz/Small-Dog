@@ -16,6 +16,7 @@ typedef struct
     uint8_t pole_pairs;         // 极对数
     float zero_electric_angle;  // 电角度零点(电角度为0时的机械角度)
     int8_t encoder_dir;
+    uint8_t deadband_enable;    // 1: 启用 1V 偏置死区补偿，0: 禁用
 
     TIM_HandleTypeDef *A_htim;
     uint16_t A_channel;
