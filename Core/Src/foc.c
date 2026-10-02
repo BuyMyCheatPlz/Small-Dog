@@ -71,7 +71,7 @@ void FOC_Init(FOC_t *foc,
     foc->C_channel = C_channel;
     foc->encoder = encoder;
 
-    PID_Init(&foc->pid, 0.2f, 0.1f, 0.0f, 100.0f);
+    PID_Init(&foc->pid, 0.2f, 0.0f, 0.0f, 100.0f);
     LowPassFilter_Init(&foc->speed_lpf, 0.01f);
 }
 

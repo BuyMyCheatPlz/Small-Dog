@@ -20,7 +20,7 @@
 #define CORE_BALANCE_TARGET_PITCH_RAD    (-0.04537f)  /* -2.50 deg, measured at balance point */
 #define CORE_BALANCE_KP_DEFAULT         (35.0f)
 #define CORE_BALANCE_KI_DEFAULT         (0.0f)
-#define CORE_BALANCE_KD_DEFAULT         (3000.0f)
+#define CORE_BALANCE_KD_DEFAULT         (2.0f)
 #define CORE_BALANCE_MAX_RPS             (12.0f)
 #define CORE_BALANCE_INTEGRAL_LIMIT      (3.0f)
 /* 超过此角度视为已跌倒无法恢复，停止输出 */
@@ -47,6 +47,9 @@ static float g_pitch_deg = 0.0f;
 static float g_pitch_offset_rad = 0.0f;
 static float g_pitch_integral = 0.0f;
 static float g_pitch_prev_error = 0.0f;
+static float g_pitch_rate_rad_s = 0.0f;
+static float g_pitch_prev_sample_rad = 0.0f;
+static uint32_t g_imu_prev_tick = 0U;
 static float g_balance_kp = CORE_BALANCE_KP_DEFAULT;
 static float g_balance_ki = CORE_BALANCE_KI_DEFAULT;
 static float g_balance_kd = CORE_BALANCE_KD_DEFAULT;
@@ -426,7 +429,7 @@ void Core_ControlInit(void)
            &htim4, TIM_CHANNEL_3,
            &g_encoder2);
 
-  g_foc1.deadband_enable = 1; /* M1 启用 1V 偏置死区补偿，M2 不启用 */
+  g_foc1.deadband_enable = 0; /* 禁用偏置死区补偿，保持双轮对称平滑 */
 
   FOC_StartPwm(&g_foc1);
   FOC_StartPwm(&g_foc2);
@@ -444,6 +447,9 @@ void Core_ControlInit(void)
   g_pitch_offset_rad = 0.0f;
   g_pitch_integral = 0.0f;
   g_pitch_prev_error = 0.0f;
+  g_pitch_rate_rad_s = 0.0f;
+  g_pitch_prev_sample_rad = 0.0f;
+  g_imu_prev_tick = HAL_GetTick();
   g_balance_kp = CORE_BALANCE_KP_DEFAULT;
   g_balance_ki = CORE_BALANCE_KI_DEFAULT;
   g_balance_kd = CORE_BALANCE_KD_DEFAULT;
@@ -523,6 +529,17 @@ void Core_ImuUpdate1ms(void)
   g_pitch_rad = Core_NormalizeAngle(Core_QuaternionToPitchRad(quat_latest) - g_pitch_offset_rad);
   g_pitch_deg = g_pitch_rad * 180.0f / CORE_PI;
 
+  uint32_t now_tick = HAL_GetTick();
+  float dt_sample = (float)(now_tick - g_imu_prev_tick) * 0.001f;
+  if ((dt_sample >= 0.005f) && (dt_sample <= 0.050f))
+  {
+    float raw_rate = (g_pitch_rad - g_pitch_prev_sample_rad) / dt_sample;
+    /* 采用一阶低通滤波平滑角速度，避免 100Hz 离散采样量化噪声 */
+    g_pitch_rate_rad_s = (g_pitch_rate_rad_s * 0.6f) + (raw_rate * 0.4f);
+  }
+  g_pitch_prev_sample_rad = g_pitch_rad;
+  g_imu_prev_tick = now_tick;
+
   g_imu_ok_count++;
   g_imu_stale_ms = 0U;
   g_imu_sample_valid = true;
@@ -601,7 +618,9 @@ void Core_BalanceStep1ms(void)
   }
   g_pitch_integral = Core_Clamp(g_pitch_integral, -CORE_BALANCE_INTEGRAL_LIMIT, CORE_BALANCE_INTEGRAL_LIMIT);
 
-  pitch_rate = (pitch_error - g_pitch_prev_error) / CORE_DT_S;
+  /* 误差微分项：d(pitch_error)/dt = - d(g_pitch_rad)/dt = -g_pitch_rate_rad_s
+   * 采用真实采样时间间隔计算并连续滤波保持，避免 100Hz 采样在 1kHz 循环中差分归零产生方波冲击 */
+  pitch_rate = -g_pitch_rate_rad_s;
   g_pitch_prev_error = pitch_error;
 
   wheel_cmd_rps = (g_balance_kp * pitch_error) +
